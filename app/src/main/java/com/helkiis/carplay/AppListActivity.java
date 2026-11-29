@@ -34,7 +34,7 @@ public class AppListActivity extends Activity {
 
     private static final String[] INDICES_CARPLAY = {
             "carplay", "zlink", "autokit", "carbit", "tlink", "carlink", "boxtoapp",
-            "smartlink", "easyconnect", "phonelink", "auto link", "autolink"
+            "smartlink", "easyconnect", "phonelink", "phone link", "auto link", "autolink"
     };
 
     private static class App {

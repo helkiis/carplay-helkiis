@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     static final String PREFS = "reglages";
     static final String KEY_PKG = "carplay_pkg";
     static final String KEY_DIRECT = "ouvrir_direct";
+    static final String KEY_DELAI = "delai_s";
+    static final int[] DELAIS = {0, 3, 6, 10, 15};
 
     private static final int APPLE_VENDOR_ID = 0x05AC;
     private static final long POLL_MS = 1500;
@@ -69,6 +71,7 @@ public class MainActivity extends Activity {
     private boolean dejaConnecte = false;
     private boolean btIphone = false;     // info venue du Bluetooth
     private boolean receiversActifs = false;
+    private boolean lancementPrevu = false;
 
     // ---------------------------------------------------------------- interface
 
@@ -242,6 +245,8 @@ public class MainActivity extends Activity {
         super.onPause();
         enPremierPlan = false;
         handler.removeCallbacks(verification);
+        handler.removeCallbacks(lancementDiffere);
+        lancementPrevu = false;
         if (pulsation != null) pulsation.cancel();
     }
 
@@ -272,18 +277,35 @@ public class MainActivity extends Activity {
             if (pret) {
                 pret = false;
                 dejaConnecte = true;
-                ouvrirCarPlay();
+                // On reste sur l'écran noir le temps que CarPlay se connecte vraiment :
+                // souvent l'appli CarPlay s'ouvre d'elle-même une fois prête.
+                int delai = prefs.getInt(KEY_DELAI, 6);
+                titre.setText("Connexion à l'iPhone…");
+                sousTitre.setText("CarPlay arrive");
+                lancementPrevu = true;
+                handler.postDelayed(lancementDiffere, delai * 1000L);
                 return;
             }
+            if (lancementPrevu) return;
             if (!dejaConnecte) dejaConnecte = true;
             afficherConnecte();
         } else {
             // L'iPhone est parti : on se réarme pour la prochaine connexion
+            handler.removeCallbacks(lancementDiffere);
+            lancementPrevu = false;
             pret = true;
             dejaConnecte = false;
             afficherAttente();
         }
     }
+
+    private final Runnable lancementDiffere = new Runnable() {
+        @Override
+        public void run() {
+            lancementPrevu = false;
+            if (enPremierPlan) ouvrirCarPlay();
+        }
+    };
 
     private boolean iphoneUsb() {
         try {
@@ -406,7 +428,8 @@ public class MainActivity extends Activity {
                 direct ? "Démarrage : ouvrir CarPlay direct (changer)"
                        : "Démarrage : attendre l'iPhone (changer)",
                 "Réglages Android",
-                "Changer d'écran d'accueil"
+                "Changer d'écran d'accueil",
+                "Attente avant CarPlay : " + prefs.getInt(KEY_DELAI, 6) + " s (changer)"
         };
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle("Menu")
@@ -429,6 +452,15 @@ public class MainActivity extends Activity {
                             break;
                         case 4: ouvrirReglage(Settings.ACTION_SETTINGS); break;
                         case 5: ouvrirReglage(Settings.ACTION_HOME_SETTINGS); break;
+                        case 6: {
+                            int actuel = prefs.getInt(KEY_DELAI, 6), suivant = DELAIS[0];
+                            for (int i = 0; i < DELAIS.length; i++) {
+                                if (DELAIS[i] == actuel) { suivant = DELAIS[(i + 1) % DELAIS.length]; break; }
+                            }
+                            prefs.edit().putInt(KEY_DELAI, suivant).apply();
+                            Toast.makeText(this, "Attente avant CarPlay : " + suivant + " s", Toast.LENGTH_LONG).show();
+                            break;
+                        }
                     }
                 })
                 .show();
