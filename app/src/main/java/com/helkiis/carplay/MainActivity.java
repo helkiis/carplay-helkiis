@@ -50,6 +50,9 @@ public class MainActivity extends Activity {
     static final String KEY_PKG = "carplay_pkg";
     static final String KEY_DIRECT = "ouvrir_direct";
     static final String KEY_DELAI = "delai_s";
+    static final String KEY_BARRE_VOL = "barre_volume";
+    static final String KEY_PERM_DEMANDEE = "perm_overlay_demandee";
+    static final String EXTRA_MENU = "menu";
     static final int[] DELAIS = {0, 3, 6, 10, 15};
 
     private static final int APPLE_VENDOR_ID = 0x05AC;
@@ -72,6 +75,7 @@ public class MainActivity extends Activity {
     private boolean btIphone = false;     // info venue du Bluetooth
     private boolean receiversActifs = false;
     private boolean lancementPrevu = false;
+    private boolean pasDAuto = false;     // on vient du menu caché : ne rien ouvrir tout seul
 
     // ---------------------------------------------------------------- interface
 
@@ -82,6 +86,38 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(construireEcran());
         demanderPermissionBluetooth();
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_MENU, false)) pasDAuto = true;
+        if (OverlayService.peutAfficher(this)) demarrerService(null, false);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_MENU, false)) {
+            pasDAuto = true;
+            handler.post(new Runnable() { @Override public void run() { afficherMenu(); } });
+        }
+    }
+
+    private void demarrerService(String action, boolean iphone) {
+        Intent i = new Intent(this, OverlayService.class);
+        if (action != null) i.setAction(action);
+        i.putExtra("iphone", iphone);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        } catch (Exception ignored) { }
+    }
+
+    private void demanderPermissionOverlay() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        Toast.makeText(this, "Active « Afficher par-dessus les autres applis » pour Accueil CarPlay", Toast.LENGTH_LONG).show();
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) {
+            ouvrirReglage(Settings.ACTION_SETTINGS);
+        }
     }
 
     private int dp(float v) {
@@ -224,6 +260,25 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Choisis ton appli CarPlay (ZLink, AutoKit…)", Toast.LENGTH_LONG).show();
             startActivity(new Intent(this, AppListActivity.class)
                     .putExtra(AppListActivity.EXTRA_MODE, AppListActivity.MODE_CHOISIR));
+            return;
+        }
+
+        if (pasDAuto) { pasDAuto = false; return; }
+
+        // Nouveau mode : notre écran par-dessus CarLetter, qui se connecte en dessous
+        if (OverlayService.peutAfficher(this)) {
+            boolean connecte = iphoneUsb() || iphoneBluetooth();
+            if (!premierAffichageFait || !connecte) {
+                premierAffichageFait = true;
+                demarrerService(OverlayService.ACTION_AFFICHER, connecte);
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() { if (enPremierPlan) ouvrirCarPlay(); }
+                }, 250);
+                return;
+            }
+        } else if (!prefs.getBoolean(KEY_PERM_DEMANDEE, false)) {
+            prefs.edit().putBoolean(KEY_PERM_DEMANDEE, true).apply();
+            demanderPermissionOverlay();
             return;
         }
 
@@ -429,7 +484,9 @@ public class MainActivity extends Activity {
                        : "Démarrage : attendre l'iPhone (changer)",
                 "Réglages Android",
                 "Changer d'écran d'accueil",
-                "Attente avant CarPlay : " + prefs.getInt(KEY_DELAI, 6) + " s (changer)"
+                "Attente avant CarPlay : " + prefs.getInt(KEY_DELAI, 6) + " s (changer)",
+                "Barre de volume iOS : " + (prefs.getBoolean(KEY_BARRE_VOL, true) ? "oui" : "non") + " (changer)",
+                OverlayService.peutAfficher(this) ? "Écran par-dessus CarLetter : autorisé ✓" : "Autoriser l'écran par-dessus CarLetter"
         };
         new AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
                 .setTitle("Menu")
@@ -461,6 +518,16 @@ public class MainActivity extends Activity {
                             Toast.makeText(this, "Attente avant CarPlay : " + suivant + " s", Toast.LENGTH_LONG).show();
                             break;
                         }
+                        case 7: {
+                            boolean b = !prefs.getBoolean(KEY_BARRE_VOL, true);
+                            prefs.edit().putBoolean(KEY_BARRE_VOL, b).apply();
+                            Toast.makeText(this, b ? "Barre de volume iOS activée" : "Barre de volume iOS désactivée", Toast.LENGTH_LONG).show();
+                            break;
+                        }
+                        case 8:
+                            if (OverlayService.peutAfficher(this)) demarrerService(null, false);
+                            else demanderPermissionOverlay();
+                            break;
                     }
                 })
                 .show();
